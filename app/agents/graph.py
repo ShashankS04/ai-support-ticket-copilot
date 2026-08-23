@@ -1,8 +1,11 @@
 """LangGraph pipeline graph.
 
-Phase 2 grows the graph from a single `triage` node to `triage → rag → END`. It is a real
-StateGraph with a checkpointer keyed by thread_id (= ticket_id), so Phase 3 adds the
-resolver + supervisor-decision nodes without changing how callers invoke it.
+Phase 3 completes the multi-agent shape: `triage → rag → [resolver] → decision → END`.
+A conditional edge after RAG skips the resolver entirely when the relevance gate wasn't
+`confident`, so no drafting LLM call is spent on ungrounded context. It is a real
+StateGraph with a checkpointer keyed by thread_id (= ticket_id); MemorySaver is retained
+here and swapped for a Postgres checkpointer in Phase 4, when multi-turn email threads
+need to survive restarts.
 """
 
 from __future__ import annotations
@@ -14,10 +17,14 @@ from typing import NotRequired, TypedDict
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.rag import run_rag
+from app.agents.rag import CONFIDENT, run_rag
+from app.agents.resolver import run_resolver
+from app.agents.supervisor import decide_routing
 from app.agents.triage import run_triage
+from app.config import get_settings
 from app.db.base import SessionLocal
 from app.taxonomy.loader import load_active_taxonomy
+from app.taxonomy.schema import TaxonomyConfig
 
 
 class PipelineState(TypedDict):
@@ -25,6 +32,8 @@ class PipelineState(TypedDict):
     body: str
     triage: NotRequired[dict]
     rag: NotRequired[dict]
+    resolver: NotRequired[dict]
+    decision: NotRequired[dict]
 
 
 def _triage_node(state: PipelineState) -> dict:
@@ -46,15 +55,68 @@ def _rag_node(state: PipelineState) -> dict:
     return {"rag": asdict(outcome)}
 
 
+def _resolver_node(state: PipelineState) -> dict:
+    """Draft a grounded reply. Only reached when RAG was confident (see conditional edge)."""
+    triage = state["triage"]
+    outcome = run_resolver(
+        state.get("subject"),
+        state["body"],
+        triage["category"],
+        triage["urgency"],
+        state["rag"]["chunks"],
+    )
+    return {"resolver": asdict(outcome)}
+
+
+def _urgency_escalates(taxonomy: TaxonomyConfig | None, urgency_id: str) -> bool:
+    """Whether the triaged urgency requires a human. Unknown/unclassified => escalate."""
+    if taxonomy is None:
+        return True
+    for level in taxonomy.urgency_levels:
+        if level.id == urgency_id:
+            return level.escalation_required
+    return True
+
+
+def _decision_node(state: PipelineState) -> dict:
+    """Supervisor's final auto-send-vs-review decision (PRD 5.2)."""
+    resolver = state.get("resolver")
+    resolver_confidence = resolver["confidence"] if resolver else None
+    with SessionLocal() as session:
+        taxonomy = load_active_taxonomy(session)
+    escalation = _urgency_escalates(taxonomy, state["triage"]["urgency"])
+
+    decision = decide_routing(
+        state["rag"]["status"],
+        resolver_confidence,
+        escalation,
+        confidence_threshold=get_settings().resolver_confidence_threshold,
+    )
+    return {"decision": asdict(decision)}
+
+
+def _route_after_rag(state: PipelineState) -> str:
+    """Draft only on confident grounding; otherwise go straight to the decision."""
+    return "resolver" if state["rag"]["status"] == CONFIDENT else "decision"
+
+
 @lru_cache
 def get_pipeline_graph():
-    """Build and compile the triage → rag pipeline graph, cached per process."""
+    """Build and compile the triage → rag → [resolver] → decision graph, cached per process."""
     graph = StateGraph(PipelineState)
     graph.add_node("triage", _triage_node)
     graph.add_node("rag", _rag_node)
+    graph.add_node("resolver", _resolver_node)
+    graph.add_node("decision", _decision_node)
+
     graph.add_edge(START, "triage")
     graph.add_edge("triage", "rag")
-    graph.add_edge("rag", END)
-    # In-memory checkpointer for now; swapped for a Postgres checkpointer in Phase 3/4
+    graph.add_conditional_edges(
+        "rag", _route_after_rag, {"resolver": "resolver", "decision": "decision"}
+    )
+    graph.add_edge("resolver", "decision")
+    graph.add_edge("decision", END)
+
+    # In-memory checkpointer for now; swapped for a Postgres checkpointer in Phase 4
     # when multi-turn thread persistence across restarts is required.
     return graph.compile(checkpointer=MemorySaver())

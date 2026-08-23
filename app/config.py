@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     rag_confident_threshold: float = 0.60
     rag_min_similarity: float = 0.45
 
+    # Resolver / supervisor (Phase 3). Auto-send requires the resolver's self-reported
+    # confidence to clear this (on top of a confident RAG gate and a non-escalating
+    # urgency). Hand-picked for v1; tuned against the eval set in Phase 6.
+    resolver_confidence_threshold: float = 0.70
+
     # Taxonomy
     taxonomy_config_path: str = Field(default="config/taxonomy/learnforge.yaml")
 
