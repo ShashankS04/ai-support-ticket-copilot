@@ -53,5 +53,21 @@ services:
     volumes:
       - ./:/app
 
+  # Consumes the RQ queue and runs the agent pipeline out of the request path (Phase 4).
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://copilot:copilot@postgres:5432/copilot
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: python -m app.queue.worker
+    volumes:
+      - ./:/app
+
 volumes:
   pgdata:
