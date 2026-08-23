@@ -1,0 +1,55 @@
+services:
+  postgres:
+    # pgvector image ships the vector extension used by the RAG agent (Phase 2).
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: copilot
+      POSTGRES_PASSWORD: copilot
+      POSTGRES_DB: copilot
+    # No host port published by default — the API reaches Postgres over the compose
+    # network. To inspect from the host, uncomment and pick a free port, or use
+    # `docker compose exec postgres psql -U copilot -d copilot`.
+    # ports:
+    #   - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copilot -d copilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      # Override host-facing URLs from .env to use the compose network hostnames.
+      DATABASE_URL: postgresql+psycopg://copilot:copilot@postgres:5432/copilot
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Apply migrations, seed the taxonomy, then serve.
+    command: >
+      sh -c "alembic upgrade head &&
+             ticket-taxonomy load &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    volumes:
+      - ./:/app
+
+volumes:
+  pgdata:
