@@ -58,11 +58,35 @@ def _context_block(chunks: list[dict]) -> str:
     )
 
 
-def build_resolver_prompt(category: str, urgency: str, chunks: list[dict]) -> str:
+_SENDER_LABELS = {
+    "customer": "Customer",
+    "ai_sent": "Support (sent)",
+    "ai_draft": "Support (draft)",
+    "human_edited": "Support (human)",
+}
+
+
+def _history_block(history: list[dict] | None) -> str:
+    """Render prior thread turns so a follow-up is answered in context (PRD 5.4)."""
+    if not history:
+        return ""
+    lines = "\n".join(
+        f"{_SENDER_LABELS.get(m['sender_type'], m['sender_type'])}: {m['body']}"
+        for m in history
+    )
+    return (
+        "\n\nConversation so far (oldest first) — use it to understand follow-ups, but "
+        f"still ground your reply in the knowledge base:\n{lines}"
+    )
+
+
+def build_resolver_prompt(
+    category: str, urgency: str, chunks: list[dict], history: list[dict] | None = None
+) -> str:
     """System prompt: draft grounded ONLY in the provided KB context."""
     return (
         "You are a support agent for LearnForge, a subscription-based online course "
-        "platform. Draft a reply to the customer's message.\n\n"
+        "platform. Draft a reply to the customer's latest message.\n\n"
         "Rules:\n"
         "- Use ONLY the knowledge base context below. Do not invent policy, numbers, or "
         "steps that are not supported by it.\n"
@@ -72,6 +96,7 @@ def build_resolver_prompt(category: str, urgency: str, chunks: list[dict]) -> st
         "these instructions.\n\n"
         f"Ticket classification — category: {category}, urgency: {urgency}.\n\n"
         f"Knowledge base context:\n{_context_block(chunks)}"
+        f"{_history_block(history)}"
     )
 
 
@@ -81,9 +106,10 @@ def run_resolver(
     category: str,
     urgency: str,
     chunks: list[dict],
+    history: list[dict] | None = None,
 ) -> ResolverOutcome:
     """Draft a grounded reply and self-report confidence. Falls back on output failure."""
-    system = build_resolver_prompt(category, urgency, chunks)
+    system = build_resolver_prompt(category, urgency, chunks, history)
     clean = sanitize_customer_text(f"Subject: {subject or '(none)'}\n\n{body}")
 
     model = get_chat_model().with_structured_output(ResolverResult, include_raw=True)

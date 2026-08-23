@@ -3,9 +3,9 @@
 Phase 3 completes the multi-agent shape: `triage → rag → [resolver] → decision → END`.
 A conditional edge after RAG skips the resolver entirely when the relevance gate wasn't
 `confident`, so no drafting LLM call is spent on ungrounded context. It is a real
-StateGraph with a checkpointer keyed by thread_id (= ticket_id); MemorySaver is retained
-here and swapped for a Postgres checkpointer in Phase 4, when multi-turn email threads
-need to survive restarts.
+StateGraph with a checkpointer keyed by thread_id (= ticket_id). Phase 4 feeds prior thread
+messages in via `history` for multi-turn follow-ups, and swaps the checkpointer to Postgres
+(see app/agents/checkpointer.py) now that the worker runs the graph in its own process.
 """
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ from dataclasses import asdict
 from functools import lru_cache
 from typing import NotRequired, TypedDict
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from app.agents.checkpointer import get_checkpointer
 from app.agents.rag import CONFIDENT, run_rag
 from app.agents.resolver import run_resolver
 from app.agents.supervisor import decide_routing
@@ -30,6 +30,8 @@ from app.taxonomy.schema import TaxonomyConfig
 class PipelineState(TypedDict):
     subject: NotRequired[str]
     body: str
+    # Prior thread messages for multi-turn follow-ups: [{"sender_type": str, "body": str}].
+    history: NotRequired[list]
     triage: NotRequired[dict]
     rag: NotRequired[dict]
     resolver: NotRequired[dict]
@@ -64,6 +66,7 @@ def _resolver_node(state: PipelineState) -> dict:
         triage["category"],
         triage["urgency"],
         state["rag"]["chunks"],
+        history=state.get("history"),
     )
     return {"resolver": asdict(outcome)}
 
@@ -117,6 +120,6 @@ def get_pipeline_graph():
     graph.add_edge("resolver", "decision")
     graph.add_edge("decision", END)
 
-    # In-memory checkpointer for now; swapped for a Postgres checkpointer in Phase 4
-    # when multi-turn thread persistence across restarts is required.
-    return graph.compile(checkpointer=MemorySaver())
+    # Postgres-backed by default (shared across the API and the worker process); see
+    # app/agents/checkpointer.py.
+    return graph.compile(checkpointer=get_checkpointer())
