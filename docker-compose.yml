@@ -43,10 +43,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # Apply migrations, seed the taxonomy, then serve.
+    # Apply migrations, seed the taxonomy, ingest the KB into pgvector, then serve.
+    # kb-ingest is idempotent (skips when already populated), so restarts don't re-embed.
     command: >
       sh -c "alembic upgrade head &&
              ticket-taxonomy load &&
+             kb-ingest &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - ./:/app

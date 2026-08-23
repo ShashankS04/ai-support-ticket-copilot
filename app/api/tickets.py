@@ -1,9 +1,10 @@
 """Ticket ingestion + triage endpoint (Phase 1).
 
-POST /tickets creates a ticket and its first customer message, runs the triage
-agent through the LangGraph pipeline, records an agent_traces row, and returns the
-classification. Auto-send/resolution arrives in Phase 3; for now every triaged
-ticket is parked in `pending_agent_review`.
+POST /tickets creates a ticket and its first customer message, runs it through the
+LangGraph pipeline (triage → RAG), records one agent_traces row per hop, and returns the
+classification plus the retrieval result + relevance gate. Resolver drafting and the
+auto-send decision arrive in Phase 3; for now every ticket is parked in
+`pending_agent_review`.
 """
 
 from __future__ import annotations
@@ -28,6 +29,14 @@ class TicketCreate(BaseModel):
     body: str = Field(min_length=1)
 
 
+class RetrievalSummary(BaseModel):
+    status: str  # confident | low_confidence | no_good_match
+    top_similarity: float
+    num_results: int
+    sources: list[str]
+    latency_ms: int
+
+
 class TriageResponse(BaseModel):
     ticket_id: int
     reply_to_alias: str
@@ -39,6 +48,7 @@ class TriageResponse(BaseModel):
     fallback: bool
     latency_ms: int
     token_count: int
+    retrieval: RetrievalSummary
 
 
 @router.post("", response_model=TriageResponse, status_code=201)
@@ -72,13 +82,14 @@ def create_ticket(payload: TicketCreate, session: Session = Depends(get_session)
         config={"configurable": {"thread_id": str(ticket.id)}},
     )
     t = state["triage"]
+    r = state["rag"]
 
     # 4. Apply the classification to the ticket. No resolver yet -> park for review.
     ticket.category = t["category"]
     ticket.priority = t["urgency"]
     ticket.status = TicketStatus.pending_agent_review
 
-    # 5. Record the observability trace for this agent hop.
+    # 5. Record one observability trace per agent hop (triage, then rag).
     session.add(
         AgentTrace(
             ticket_id=ticket.id,
@@ -97,8 +108,26 @@ def create_ticket(payload: TicketCreate, session: Session = Depends(get_session)
             token_count=t["input_tokens"] + t["output_tokens"],
         )
     )
+    session.add(
+        AgentTrace(
+            ticket_id=ticket.id,
+            message_id=message.id,
+            agent_name="rag",
+            input={"subject": payload.subject, "body": payload.body},
+            output={
+                "status": r["status"],
+                "top_similarity": r["top_similarity"],
+                "num_results": r["num_results"],
+                "chunks": r["chunks"],
+            },
+            # Gate confidence == best-chunk dense similarity.
+            confidence_score=r["top_similarity"],
+            latency_ms=r["latency_ms"],
+        )
+    )
     session.commit()
 
+    retrieval = _retrieval_summary(r)
     log.info(
         "ticket.triaged",
         ticket_id=ticket.id,
@@ -106,6 +135,8 @@ def create_ticket(payload: TicketCreate, session: Session = Depends(get_session)
         urgency=t["urgency"],
         confidence=t["confidence"],
         fallback=t["fallback"],
+        rag_status=r["status"],
+        rag_top_similarity=round(r["top_similarity"], 3),
     )
 
     return TriageResponse(
@@ -119,4 +150,20 @@ def create_ticket(payload: TicketCreate, session: Session = Depends(get_session)
         fallback=t["fallback"],
         latency_ms=t["latency_ms"],
         token_count=t["input_tokens"] + t["output_tokens"],
+        retrieval=retrieval,
+    )
+
+
+def _retrieval_summary(rag: dict) -> RetrievalSummary:
+    """Collapse the RAG node's state dict into the API's retrieval summary."""
+    sources: list[str] = []
+    for chunk in rag["chunks"]:
+        if chunk["source"] not in sources:
+            sources.append(chunk["source"])
+    return RetrievalSummary(
+        status=rag["status"],
+        top_similarity=rag["top_similarity"],
+        num_results=rag["num_results"],
+        sources=sources,
+        latency_ms=rag["latency_ms"],
     )
