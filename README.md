@@ -18,7 +18,7 @@ The project is built in dependency order — each phase ends in something runnab
 | **1** | Triage agent (LangChain/LangGraph) — dynamic Pydantic schema + prompt from taxonomy, structured output, `POST /tickets`, traces | ✅ done |
 | **2** | RAG agent — KB ingestion into pgvector, hybrid (dense + full-text) retrieval, relevance gate | ✅ done |
 | **3** | Resolver + supervisor orchestration — grounded drafting, routing decision, ticket state machine | ✅ done |
-| 4 | Email ingestion & threading, async queue, outbound send, ticket state machine | ⬜ |
+| **4** | Email ingestion & threading — inbound webhook, RQ async queue + worker, outbound send, multi-turn, Postgres checkpointer | ✅ done |
 | 5 | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ⬜ |
 | 6 | Eval harness — labeled set, LLM-as-judge, baseline vs multi-agent delta | ⬜ |
 | 7 | MCP server (FastMCP), observability timeline, deploy | ⬜ |
@@ -97,11 +97,34 @@ auto_send  ⟺  rag == confident  AND  resolver_confidence ≥ RESOLVER_CONFIDEN
                                 AND  urgency is not escalation_required
 ```
 
-Auto-send stores the reply as an `ai_sent` message and marks the ticket `resolved`
-(actual outbound email is Phase 4); otherwise the draft is stored as `ai_draft` and the
-ticket is parked in `pending_agent_review` with a routing reason
+Auto-send stores the reply as an `ai_sent` message, dispatches it via the outbound
+`EmailSender`, and marks the ticket `resolved`; otherwise the draft is stored as `ai_draft`
+and the ticket is parked in `pending_agent_review` with a routing reason
 (`no_grounding` / `escalation_required` / `low_confidence`). Every hop writes an
 `agent_traces` row (input/output, confidence, latency, tokens).
+
+## Email ingestion (async)
+
+Real customer email arrives at the **inbound webhook** and is processed off the request
+path:
+
+```
+POST /inbound/email ──► match thread (alias, else In-Reply-To/References, else new ticket)
+                    ──► store customer message ──► enqueue RQ job ──► 202 (returns fast)
+                                                          │
+                                worker container ─────────┘──► process_ticket (full pipeline)
+```
+
+- **Thread matching**: primary is the `ticket+<id>@<domain>` reply-to alias; fallback is
+  `In-Reply-To`/`References` matched against stored outbound `Message-ID`s. No match opens a
+  new ticket. A reply to a `resolved` ticket flips it to `reopened`.
+- **Async**: the webhook enqueues to Redis (RQ) and a separate `worker` service runs the
+  pipeline, so a burst of mail can't block the API. A per-sender rate limit guards the webhook.
+- **Multi-turn**: each reply re-runs the pipeline with prior thread messages passed as context.
+- **Checkpointer**: LangGraph state is Postgres-backed (`CHECKPOINTER=postgres`), shared
+  between the API and the worker process.
+- `POST /tickets` remains a synchronous convenience path (same `process_ticket` service),
+  used for testing, evals, and the MCP server.
 
 ## Project layout
 
