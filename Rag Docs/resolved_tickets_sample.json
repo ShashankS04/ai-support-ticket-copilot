@@ -1,0 +1,98 @@
+[
+  {
+    "ticket_id": "LF-1001",
+    "category": "payment_issue",
+    "urgency": "medium",
+    "customer_message": "I was charged twice for my annual plan on the same day. Can I get one of these refunded?",
+    "resolution": "Verified duplicate charge against payment processor logs. Refunded the duplicate charge in full within 4 business days per the duplicate charge policy.",
+    "source_docs": ["refund_policy.md"]
+  },
+  {
+    "ticket_id": "LF-1002",
+    "category": "payment_issue",
+    "urgency": "low",
+    "customer_message": "My card was declined at renewal, what happens now, will I lose access right away?",
+    "resolution": "Explained the grace period: access continues through automatic retries over 8-10 days before any downgrade occurs. Advised updating the card to trigger an immediate retry.",
+    "source_docs": ["payment_failure_policy.md"]
+  },
+  {
+    "ticket_id": "LF-1003",
+    "category": "payment_issue",
+    "urgency": "high",
+    "customer_message": "There's a charge on my card from LearnForge but I never signed up for this. This looks like fraud.",
+    "resolution": "Escalated immediately to human review per policy - disputed/unauthorized charges are not resolved by automated support.",
+    "source_docs": ["payment_failure_policy.md"]
+  },
+  {
+    "ticket_id": "LF-1004",
+    "category": "subscription_issue",
+    "urgency": "low",
+    "customer_message": "I want to switch from monthly to annual, will I lose the days I already paid for this month?",
+    "resolution": "Confirmed the remaining days on the current monthly cycle are credited pro-rata against the new annual charge, effective immediately.",
+    "source_docs": ["billing_subscription_faq.md"]
+  },
+  {
+    "ticket_id": "LF-1005",
+    "category": "subscription_issue",
+    "urgency": "medium",
+    "customer_message": "I cancelled last month but I can still see my courses. Is my cancellation not working?",
+    "resolution": "Explained that cancellation stops future renewal but access continues through the end of the already-paid period, which had not yet ended - this was expected behavior, not an error.",
+    "source_docs": ["billing_subscription_faq.md"]
+  },
+  {
+    "ticket_id": "LF-1006",
+    "category": "subscription_issue",
+    "urgency": "medium",
+    "customer_message": "I have two accounts because I signed up twice with different emails by accident, can you merge my course progress?",
+    "resolution": "Escalated to human agent for manual identity verification and progress transfer, since account merging is not an automated process.",
+    "source_docs": ["account_access_help.md"]
+  },
+  {
+    "ticket_id": "LF-1007",
+    "category": "website_issue",
+    "urgency": "high",
+    "customer_message": "None of the videos in my course are loading, just a spinning wheel forever.",
+    "resolution": "Walked through standard troubleshooting steps (refresh, clear cache, check connection speed, disable VPN). Issue resolved after clearing browser cache.",
+    "source_docs": ["video_playback_troubleshooting.md"]
+  },
+  {
+    "ticket_id": "LF-1008",
+    "category": "website_issue",
+    "urgency": "high",
+    "customer_message": "It says my course is locked but I just paid for the subscription 5 minutes ago.",
+    "resolution": "Advised logging out and back in to refresh the access token, since billing and content-access sync every 15 minutes. Access resolved after re-login.",
+    "source_docs": ["video_playback_troubleshooting.md"]
+  },
+  {
+    "ticket_id": "LF-1009",
+    "category": "website_issue",
+    "urgency": "medium",
+    "customer_message": "Videos work fine on my laptop but keep stuttering on the Android app.",
+    "resolution": "Identified as the known Android 12 stuttering issue. Advised using the mobile browser version as a workaround until the next app update.",
+    "source_docs": ["video_playback_troubleshooting.md"]
+  },
+  {
+    "ticket_id": "LF-1010",
+    "category": "website_issue",
+    "urgency": "low",
+    "customer_message": "The captions on this course are completely wrong, like auto-generated garbage.",
+    "resolution": "Confirmed the course was published before 2025 and uses auto-generated captions, a known limitation rather than a bug. No further action needed.",
+    "source_docs": ["video_playback_troubleshooting.md"]
+  },
+  {
+    "ticket_id": "LF-1011",
+    "category": "payment_issue",
+    "urgency": "low",
+    "customer_message": "I finished 40% of the course and now want a refund, is that still possible?",
+    "resolution": "Explained refund is not eligible since completion exceeds the 30% threshold for course purchase refunds. Offered to note feedback about the course instead.",
+    "source_docs": ["refund_policy.md"]
+  },
+  {
+    "ticket_id": "LF-1012",
+    "category": "subscription_issue",
+    "urgency": "low",
+    "customer_message": "Does my free trial auto-charge me or do I need to do anything to start paying?",
+    "resolution": "Confirmed the trial auto-converts to a paid monthly charge at the end of 7 days unless cancelled beforehand.",
+    "source_docs": ["billing_subscription_faq.md"]
+  }
+]
