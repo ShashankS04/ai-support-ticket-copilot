@@ -33,3 +33,6 @@ chroma/
 # IDE
 .idea/
 .vscode/
+
+# Local agent guidance (kept out of version control)
+CLAUDE.md
