@@ -17,7 +17,7 @@ The project is built in dependency order — each phase ends in something runnab
 | **0** | Foundation: Docker Compose (Postgres+pgvector, Redis, FastAPI), DB models & migrations, LLM abstraction, taxonomy loader | ✅ done |
 | **1** | Triage agent (LangChain/LangGraph) — dynamic Pydantic schema + prompt from taxonomy, structured output, `POST /tickets`, traces | ✅ done |
 | **2** | RAG agent — KB ingestion into pgvector, hybrid (dense + full-text) retrieval, relevance gate | ✅ done |
-| 3 | Resolver + supervisor orchestration (LangGraph persistent state), routing decision | ⬜ |
+| **3** | Resolver + supervisor orchestration — grounded drafting, routing decision, ticket state machine | ✅ done |
 | 4 | Email ingestion & threading, async queue, outbound send, ticket state machine | ⬜ |
 | 5 | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ⬜ |
 | 6 | Eval harness — labeled set, LLM-as-judge, baseline vs multi-agent delta | ⬜ |
@@ -84,6 +84,24 @@ kb-ingest [path]   # chunk + embed the KB into pgvector (default: KB_DOCS_PATH);
 kb-ingest --force  # truncate and reindex
 kb-ingest --stats  # chunk counts by source doc
 ```
+
+## Pipeline & routing
+
+`POST /tickets` runs the ticket through a LangGraph `StateGraph`:
+`triage → rag → [resolver] → decision`. The resolver only runs when the RAG gate is
+`confident` (a conditional edge skips it otherwise, so no drafting call is spent on
+ungrounded context). The supervisor then decides **auto-send vs human review**:
+
+```
+auto_send  ⟺  rag == confident  AND  resolver_confidence ≥ RESOLVER_CONFIDENCE_THRESHOLD
+                                AND  urgency is not escalation_required
+```
+
+Auto-send stores the reply as an `ai_sent` message and marks the ticket `resolved`
+(actual outbound email is Phase 4); otherwise the draft is stored as `ai_draft` and the
+ticket is parked in `pending_agent_review` with a routing reason
+(`no_grounding` / `escalation_required` / `low_confidence`). Every hop writes an
+`agent_traces` row (input/output, confidence, latency, tokens).
 
 ## Project layout
 
