@@ -1,0 +1,27 @@
+# LearnForge demo client taxonomy (PRD Section 10).
+# Categories and urgency levels are configuration, not code: the triage agent's
+# Pydantic schema and system prompt are generated from this file at startup.
+version: 1
+client: learnforge
+
+categories:
+  - id: payment_issue
+    label: "Payment issue"
+    description: "Failed charges, duplicate charges, disputed charges, refund requests"
+  - id: subscription_issue
+    label: "Subscription issue"
+    description: "Plan changes, cancellations, free trial, account access tied to billing"
+  - id: website_issue
+    label: "Website / technical issue"
+    description: "Video playback failures, app bugs, content access errors unrelated to billing"
+
+urgency_levels:
+  - id: low
+    sla_hours: 48
+    escalation_required: false
+  - id: medium
+    sla_hours: 12
+    escalation_required: false
+  - id: high
+    sla_hours: 2
+    escalation_required: true
