@@ -1,7 +1,7 @@
-"""Core ORM models — the tables defined in PRD Section 5.7.
+"""Core ORM models — the tables defined in PRD Section 5.7, plus the RAG kb_chunks
+table (Phase 2).
 
-Tables: tickets, messages, agent_traces, eval_runs, taxonomy.
-Vector-store columns for the RAG knowledge base are added in Phase 2.
+Tables: tickets, messages, agent_traces, eval_runs, taxonomy, kb_chunks.
 """
 
 from __future__ import annotations
@@ -9,8 +9,10 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
+    Computed,
     DateTime,
     Enum,
     Float,
@@ -20,10 +22,15 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+# Embedding dimension for the vector column. Must match Settings.embedding_dim and the
+# embedding model's output (text-embedding-004 -> 768). Kept as a literal so the ORM and
+# the hand-written 0002 migration stay trivially in sync.
+EMBEDDING_DIM = 768
 
 
 class TicketStatus(str, enum.Enum):
@@ -167,6 +174,33 @@ class TaxonomyEntry(Base):
     escalation_required: Mapped[bool] = mapped_column(Boolean, default=False)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class KBChunk(Base):
+    """A retrievable knowledge-base chunk for the RAG agent (PRD 5.2, Phase 2).
+
+    Hybrid retrieval lives entirely in Postgres: `embedding` powers dense pgvector
+    cosine search, and `content_tsv` (a generated tsvector, GIN-indexed) powers the
+    lexical ts_rank_cd half. `content_tsv` is a STORED generated column — read-only from
+    the ORM's perspective (Postgres maintains it), so inserts only set `content`.
+    """
+
+    __tablename__ = "kb_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(255), index=True)  # origin filename
+    chunk_index: Mapped[int] = mapped_column(Integer)  # position within that source
+    title: Mapped[str] = mapped_column(String(512))  # `H1 › H2` breadcrumb
+    content: Mapped[str] = mapped_column(Text)
+    content_tsv: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', content)", persisted=True),
+    )
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+    token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
