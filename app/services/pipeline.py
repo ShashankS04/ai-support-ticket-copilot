@@ -80,10 +80,22 @@ def process_ticket(session: Session, ticket_id: int, message_id: int) -> Pipelin
         raise ValueError(f"ticket {ticket_id} / message {message_id} not found")
 
     history = _load_history(session, ticket_id, message_id)
+    log.info(
+        "pipeline.start",
+        ticket_id=ticket_id,
+        message_id=message_id,
+        status=ticket.status.value,
+        history_turns=len(history),
+    )
 
     graph = get_pipeline_graph()
     state = graph.invoke(
-        {"subject": ticket.subject or "", "body": message.body, "history": history},
+        {
+            "ticket_id": ticket_id,
+            "subject": ticket.subject or "",
+            "body": message.body,
+            "history": history,
+        },
         config={"configurable": {"thread_id": str(ticket_id)}},
     )
     t = state["triage"]
