@@ -63,6 +63,21 @@ class Settings(BaseSettings):
     # Email / ticketing
     # Domain used to mint per-ticket reply-to aliases (ticket+<id>@<domain>).
     support_domain: str = "support.learnforge.example"
+    # Outbound sender (Phase 4). Provider swappable behind app/email; "log" records the
+    # message + a generated Message-ID locally (no real deliverability needed).
+    email_provider: str = "log"
+    email_from: str = "LearnForge Support <support@learnforge.example>"
+
+    # Queue (Phase 4). RQ job queue on Redis; the worker consumes this queue name.
+    queue_name: str = "copilot"
+
+    # LangGraph checkpointer (Phase 4). "postgres" is required once the worker runs the
+    # graph in a separate process; "memory" (MemorySaver) is a single-process fallback.
+    checkpointer: str = "postgres"
+
+    # Inbound webhook rate limit (Phase 4, PRD 5.8): max requests per sender per window.
+    rate_limit_max_requests: int = 60
+    rate_limit_window_seconds: int = 60
 
 
 @lru_cache
