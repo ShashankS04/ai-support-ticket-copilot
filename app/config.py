@@ -37,6 +37,21 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     google_api_key: str | None = None
 
+    # Embeddings / RAG (Phase 2). gemini-embedding-2 supports Matryoshka output dims;
+    # we request embedding_dim, which MUST match the vector column width in the kb_chunks
+    # migration (768). Cosine distance is magnitude-invariant, so truncated dims are fine.
+    embedding_model: str = "models/gemini-embedding-2"
+    embedding_dim: int = 768
+    kb_docs_path: str = "Rag Docs"
+    # How many chunks each retriever pulls before fusion, and how many survive fusion.
+    rag_candidate_k: int = 20
+    rag_top_k: int = 4
+    rag_rrf_k: int = 60  # RRF damping constant (standard default)
+    # Relevance gate thresholds on the best chunk's dense cosine similarity (0-1).
+    # Hand-picked for v1; tuned against the eval set in Phase 6 (PRD 5.8, risks).
+    rag_confident_threshold: float = 0.60
+    rag_min_similarity: float = 0.45
+
     # Taxonomy
     taxonomy_config_path: str = Field(default="config/taxonomy/learnforge.yaml")
 

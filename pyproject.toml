@@ -40,6 +40,7 @@ dev = [
 
 [project.scripts]
 ticket-taxonomy = "app.taxonomy.loader:main"
+kb-ingest = "app.rag.ingest:main"
 
 [build-system]
 requires = ["setuptools>=68"]
