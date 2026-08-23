@@ -16,7 +16,7 @@ The project is built in dependency order — each phase ends in something runnab
 |-------|-------|--------|
 | **0** | Foundation: Docker Compose (Postgres+pgvector, Redis, FastAPI), DB models & migrations, LLM abstraction, taxonomy loader | ✅ done |
 | **1** | Triage agent (LangChain/LangGraph) — dynamic Pydantic schema + prompt from taxonomy, structured output, `POST /tickets`, traces | ✅ done |
-| 2 | RAG agent — KB ingestion into pgvector, hybrid BM25+dense retrieval, relevance gate | ⬜ |
+| **2** | RAG agent — KB ingestion into pgvector, hybrid (dense + full-text) retrieval, relevance gate | ✅ done |
 | 3 | Resolver + supervisor orchestration (LangGraph persistent state), routing decision | ⬜ |
 | 4 | Email ingestion & threading, async queue, outbound send, ticket state machine | ⬜ |
 | 5 | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ⬜ |
@@ -47,6 +47,7 @@ pip install -e ".[dev]"
 # point DATABASE_URL/REDIS_URL at localhost, then:
 alembic upgrade head
 ticket-taxonomy load          # seed LearnForge taxonomy from config/taxonomy/learnforge.yaml
+kb-ingest                     # chunk + embed the KB into pgvector (needs GOOGLE_API_KEY)
 uvicorn app.main:app --reload
 pytest                         # config-parsing smoke tests (no DB/network needed)
 ```
@@ -62,6 +63,28 @@ ticket-taxonomy load [path]   # load a YAML (default: TAXONOMY_CONFIG_PATH) — 
 ticket-taxonomy show          # print the currently active taxonomy
 ```
 
+## Knowledge base (RAG)
+
+The RAG agent retrieves grounding context from the LearnForge KB before any response is
+drafted, and gates on relevance so an ungrounded ticket is never answered from thin air.
+
+- **Chunking**: heading-section, structure-first — one chunk per markdown section, titled
+  with its `H1 › H2` breadcrumb. No cross-section overlap (only a safety-net overlap when
+  an oversized section must be split).
+- **Retrieval**: hybrid, entirely in Postgres — pgvector cosine (dense) + full-text
+  `ts_rank_cd` (lexical), fused with Reciprocal Rank Fusion.
+- **Relevance gate**: keyed off the best chunk's dense cosine similarity → `confident` /
+  `low_confidence` / `no_good_match` (thresholds in `.env`, tuned in Phase 6).
+- **Index scope**: the policy/FAQ `.md` docs only. `resolved_tickets_sample.json` is left
+  out of the index (it's reserved as eval queries + resolver few-shot examples) so an eval
+  query can't retrieve itself.
+
+```bash
+kb-ingest [path]   # chunk + embed the KB into pgvector (default: KB_DOCS_PATH); idempotent
+kb-ingest --force  # truncate and reindex
+kb-ingest --stats  # chunk counts by source doc
+```
+
 ## Project layout
 
 ```
@@ -70,10 +93,11 @@ app/
   logging.py         # structlog setup
   main.py            # FastAPI app (health/ready; agent endpoints from Phase 1)
   db/                # SQLAlchemy engine, session, ORM models (PRD 5.7)
-  llm/               # swappable LLM provider abstraction (Anthropic first)
+  llm/               # swappable LLM provider abstraction (chat + embeddings)
+  rag/               # KB chunking, ingestion (kb-ingest), hybrid retrieval
   taxonomy/          # taxonomy config schema + versioned YAML->DB loader
-alembic/             # migrations (initial schema + pgvector extension)
+alembic/             # migrations (initial schema + pgvector extension; kb_chunks)
 config/taxonomy/     # per-client taxonomy YAML (learnforge.yaml)
-Rag Docs/            # LearnForge knowledge base (RAG ingestion source, Phase 2)
+Rag Docs/            # LearnForge knowledge base (RAG ingestion source)
 tests/
 ```
