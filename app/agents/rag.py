@@ -25,8 +25,6 @@ CONFIDENT = "confident"
 LOW_CONFIDENCE = "low_confidence"
 NO_GOOD_MATCH = "no_good_match"
 
-_SNIPPET_CHARS = 280
-
 
 @dataclass
 class RagOutcome:
@@ -93,11 +91,13 @@ def run_rag(query: str, session: Session, settings: Settings | None = None) -> R
         min_similarity=settings.rag_min_similarity,
     )
 
+    # Full chunk content is carried through (not a snippet): the resolver drafts from it,
+    # and it gives the review dashboard the exact retrieved text.
     chunks = [
         {
             "source": r.source,
             "title": r.title,
-            "snippet": r.content[:_SNIPPET_CHARS],
+            "content": r.content,
             "similarity": r.dense_similarity,
             "rrf": r.rrf_score,
         }
