@@ -1,6 +1,8 @@
 """FastAPI application entrypoint.
 
-Phase 0 exposes health/readiness only; agent endpoints arrive in Phase 1+.
+Exposes health/readiness, the synchronous /tickets endpoint, and the async /inbound/email
+webhook. The LangGraph checkpointer is warmed at startup so its Postgres tables are created
+(and any misconfiguration surfaces) before the first ticket, not on the first request.
 """
 
 from __future__ import annotations
@@ -10,6 +12,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from app.agents.checkpointer import get_checkpointer
+from app.api.inbound import router as inbound_router
 from app.api.tickets import router as tickets_router
 from app.config import get_settings
 from app.db.base import SessionLocal, engine
@@ -24,12 +28,15 @@ async def lifespan(app: FastAPI):
     configure_logging()
     settings = get_settings()
     log.info("app.startup", env=settings.app_env, llm_provider=settings.llm_provider)
+    # Initialize the checkpointer (creates its tables if using Postgres) before serving.
+    get_checkpointer()
     yield
     log.info("app.shutdown")
 
 
 app = FastAPI(title="AI Support Ticket Copilot", version="0.1.0", lifespan=lifespan)
 app.include_router(tickets_router)
+app.include_router(inbound_router)
 
 
 @app.get("/health")
