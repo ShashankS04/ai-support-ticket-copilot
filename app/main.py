@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from app.agents.checkpointer import get_checkpointer
 from app.api.inbound import router as inbound_router
+from app.api.review import router as review_router
 from app.api.tickets import router as tickets_router
 from app.config import get_settings
 from app.db.base import SessionLocal, engine
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AI Support Ticket Copilot", version="0.1.0", lifespan=lifespan)
 app.include_router(tickets_router)
+app.include_router(review_router)
 app.include_router(inbound_router)
 
 

@@ -34,12 +34,17 @@ EMBEDDING_DIM = 768
 
 
 class TicketStatus(str, enum.Enum):
-    """Ticket lifecycle (PRD 5.4). A customer reply to a resolved ticket reopens it."""
+    """Ticket lifecycle (PRD 5.4). A customer reply to a resolved ticket reopens it.
+
+    `human_handling` is the full-escalation state (Phase 5, PRD 5.6): a reviewer has taken
+    the ticket over and the AI stops drafting on it until they release it back.
+    """
 
     open = "open"
     pending_agent_review = "pending_agent_review"
     resolved = "resolved"
     reopened = "reopened"
+    human_handling = "human_handling"
 
 
 class SenderType(str, enum.Enum):
@@ -129,6 +134,40 @@ class AgentTrace(Base):
     )
 
     ticket: Mapped["Ticket"] = relationship(back_populates="traces")
+
+
+class HumanEdit(Base):
+    """A reviewer's action on an AI draft — the human-edit eval signal (PRD 5.6 / 5.9).
+
+    Logged for every draft a reviewer approves or edits-and-sends, capturing the AI's
+    original text vs. what was actually sent plus a similarity score. This is the real-world
+    "how often does a human need to change what the AI wrote" signal the Phase 6 eval harness
+    reads alongside the static test set. `edited=False` (an as-is approval) is itself a signal
+    that the AI got it right.
+    """
+
+    __tablename__ = "human_edits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(
+        ForeignKey("tickets.id", ondelete="CASCADE"), index=True
+    )
+    # The draft that was reviewed and the sent message it became (SET NULL if pruned).
+    draft_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
+    )
+    sent_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(32), index=True)  # approve | edit_and_send
+    ai_draft: Mapped[str] = mapped_column(Text)  # the AI's original draft
+    final_text: Mapped[str] = mapped_column(Text)  # what the reviewer actually sent
+    edited: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # difflib similarity of ai_draft vs final_text in [0, 1]; 1.0 == sent verbatim.
+    similarity: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
 
 
 class EvalRun(Base):

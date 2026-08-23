@@ -21,21 +21,22 @@ from sqlalchemy.orm import Session
 from app.agents.graph import get_pipeline_graph
 from app.db.base import SessionLocal
 from app.db.models import AgentTrace, Message, SenderType, Ticket, TicketStatus
-from app.email.sender import get_email_sender
 from app.logging import get_logger
+from app.services.outbound import send_ticket_reply
 
 log = get_logger(__name__)
 
 
 @dataclass
 class PipelineResult:
-    triage: dict
-    rag: dict
+    triage: dict | None  # None when the pipeline was skipped (ticket under human handling)
+    rag: dict | None
     resolver: dict | None  # None when RAG wasn't confident (resolver skipped)
-    decision: dict
+    decision: dict | None
     draft_message_id: int | None
     auto_sent: bool
     status: str
+    skipped: bool = False  # True when the AI was paused (human_handling) and did not draft
 
 
 def _sources(rag: dict) -> list[str]:
@@ -56,28 +57,28 @@ def _load_history(session: Session, ticket_id: int, exclude_message_id: int) -> 
     return [{"sender_type": m.sender_type.value, "body": m.body} for m in messages]
 
 
-def _send_outbound(ticket: Ticket, customer_message: Message, body: str) -> str:
-    """Dispatch the auto-send reply and return its Message-ID for thread continuity."""
-    meta = customer_message.email_meta or {}
-    in_reply_to = meta.get("message_id")
-    subject = f"Re: {ticket.subject}" if ticket.subject else "Re: your LearnForge support request"
-    sent = get_email_sender().send(
-        to=ticket.customer_email,
-        subject=subject,
-        body=body,
-        reply_to=ticket.reply_to_alias,
-        in_reply_to=in_reply_to,
-        references=[in_reply_to] if in_reply_to else None,
-    )
-    return sent.message_id
-
-
 def process_ticket(session: Session, ticket_id: int, message_id: int) -> PipelineResult:
     """Run the pipeline for a triggering customer message and persist everything."""
     ticket = session.get(Ticket, ticket_id)
     message = session.get(Message, message_id)
     if ticket is None or message is None:
         raise ValueError(f"ticket {ticket_id} / message {message_id} not found")
+
+    # Full escalation (PRD 5.6): a reviewer owns this ticket, so the AI must not draft. The
+    # customer message is already stored (the reviewer sees it); we just don't run the graph.
+    if ticket.status == TicketStatus.human_handling:
+        log.info("pipeline.skipped_human_handling", ticket_id=ticket_id, message_id=message_id)
+        session.commit()
+        return PipelineResult(
+            triage=None,
+            rag=None,
+            resolver=None,
+            decision=None,
+            draft_message_id=None,
+            auto_sent=False,
+            status=ticket.status.value,
+            skipped=True,
+        )
 
     history = _load_history(session, ticket_id, message_id)
     log.info(
@@ -117,7 +118,12 @@ def process_ticket(session: Session, ticket_id: int, message_id: int) -> Pipelin
         session.add(draft_message)
         session.flush()
         if dec["auto_send"]:
-            sent_message_id = _send_outbound(ticket, message, res["draft_reply"])
+            sent_message_id = send_ticket_reply(
+                session,
+                ticket,
+                res["draft_reply"],
+                in_reply_to=(message.email_meta or {}).get("message_id"),
+            )
             draft_message.email_meta = {"message_id": sent_message_id}
     ticket.status = TicketStatus.resolved if dec["auto_send"] else TicketStatus.pending_agent_review
 
@@ -222,5 +228,5 @@ def run_pipeline_job(ticket_id: int, message_id: int) -> None:
         ticket_id=ticket_id,
         status=result.status,
         auto_sent=result.auto_sent,
-        routing=result.decision["reason"],
+        routing=result.decision["reason"] if result.decision else "skipped_human_handling",
     )

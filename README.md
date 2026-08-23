@@ -19,7 +19,7 @@ The project is built in dependency order — each phase ends in something runnab
 | **2** | RAG agent — KB ingestion into pgvector, hybrid (dense + full-text) retrieval, relevance gate | ✅ done |
 | **3** | Resolver + supervisor orchestration — grounded drafting, routing decision, ticket state machine | ✅ done |
 | **4** | Email ingestion & threading — inbound webhook, RQ async queue + worker, outbound send, multi-turn, Postgres checkpointer | ✅ done |
-| 5 | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ⬜ |
+| **5** | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ✅ done |
 | 6 | Eval harness — labeled set, LLM-as-judge, baseline vs multi-agent delta | ⬜ |
 | 7 | MCP server (FastMCP), observability timeline, deploy | ⬜ |
 
@@ -126,6 +126,35 @@ POST /inbound/email ──► match thread (alias, else In-Reply-To/References, 
 - `POST /tickets` remains a synchronous convenience path (same `process_ticket` service),
   used for testing, evals, and the MCP server.
 
+## Human review (dashboard API)
+
+Tickets the supervisor parks in `pending_agent_review` are worked through a JSON review API
+(`app/api/review.py` → `app/services/review.py`):
+
+```
+GET  /tickets?status=needs_review&sort=urgency   # the review queue
+GET  /tickets/{id}                               # full thread + per-message agent metadata
+POST /tickets/{id}/approve                       # send the draft verbatim  → resolved
+POST /tickets/{id}/edit    {"reply": "..."}      # send edited text         → resolved
+POST /tickets/{id}/handle                        # full escalation          → human_handling
+POST /tickets/{id}/release                        # hand back to the AI
+```
+
+- **Queue**: ticket summaries filtered by status (`needs_review` aliases
+  `pending_agent_review`), sorted by urgency (SLA-hours rank from the active taxonomy, oldest
+  first within a band) or age.
+- **Thread view**: every message in order, and for each AI message the triage classification,
+  RAG sources + relevance score, resolver confidence, and supervisor routing — assembled from
+  the `agent_traces` of that turn.
+- **Approve** flips the `ai_draft` to `ai_sent`; **edit & send** preserves the original draft
+  and stores the sent text as a `human_edited` message. Both dispatch through the same outbound
+  `EmailSender` and thread against the latest customer message.
+- **Handle manually** sets `human_handling`; the pipeline then *skips drafting* on that ticket
+  (a customer reply is still stored) until **release** hands it back.
+- **Edit-diff eval signal**: every approve/edit writes a `human_edits` row (AI draft vs. sent
+  text + a difflib similarity in `[0,1]`; `edited=false` for a verbatim approval) — the
+  real-world "how often does a human change what the AI wrote" signal the Phase 6 harness reads.
+
 ## Project layout
 
 ```
@@ -137,7 +166,9 @@ app/
   llm/               # swappable LLM provider abstraction (chat + embeddings)
   rag/               # KB chunking, ingestion (kb-ingest), hybrid retrieval
   taxonomy/          # taxonomy config schema + versioned YAML->DB loader
-alembic/             # migrations (initial schema + pgvector extension; kb_chunks)
+  api/               # FastAPI routers (tickets, inbound webhook, review dashboard)
+  services/          # pipeline runner, thread matching, outbound send, human review
+alembic/             # migrations (initial schema + pgvector; kb_chunks; human_edits)
 config/taxonomy/     # per-client taxonomy YAML (learnforge.yaml)
 Rag Docs/            # LearnForge knowledge base (RAG ingestion source)
 tests/
