@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
+
+# Local data / logs
+*.log
+/data/
+chroma/
+*.sqlite3
+
+# IDE
+.idea/
+.vscode/
+
+# Local agent guidance (kept out of version control)
+CLAUDE.md
+
+# Verification / test artifacts
+.playwright-mcp/
+toast-error.png

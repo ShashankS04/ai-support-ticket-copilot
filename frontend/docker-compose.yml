@@ -1,0 +1,10 @@
+# Standalone frontend container. The backend (AI Support Ticket Copilot) runs from its own
+# compose file and publishes :8000 on the host; nginx here proxies /api/ to it.
+services:
+  frontend:
+    build: .
+    ports:
+      - "5173:80"
+    extra_hosts:
+      # Lets `host.docker.internal` in nginx.conf resolve to the host on Linux too.
+      - "host.docker.internal:host-gateway"
