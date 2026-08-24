@@ -40,3 +40,9 @@ CLAUDE.md
 # Verification / test artifacts
 .playwright-mcp/
 toast-error.png
+
+# Eval harness generated reports (the golden set is versioned; run outputs are not)
+eval/reports/
+# DeepEval runtime cache / telemetry
+.deepeval/
+.deepeval*

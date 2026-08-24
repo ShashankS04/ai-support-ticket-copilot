@@ -41,10 +41,19 @@ dev = [
     "httpx>=0.27",
     "ruff>=0.8",
 ]
+# Eval harness (Phase 6). Kept out of the core image to stay lean; installed in the image
+# alongside dev (see Dockerfile). deepeval = pytest-native GEval + quality gates; ragas =
+# RAG-specific grounding metrics; datasets is a ragas runtime dependency.
+eval = [
+    "deepeval>=1.4",
+    "ragas>=0.2",
+    "datasets>=3.0",
+]
 
 [project.scripts]
 ticket-taxonomy = "app.taxonomy.loader:main"
 kb-ingest = "app.rag.ingest:main"
+copilot-eval = "app.eval.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -63,3 +72,9 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# The eval suite (tests/eval) hits the live pipeline + an LLM judge, so it's excluded from
+# the default run (which is pure, network-free unit tests). Run it explicitly: `pytest -m eval`.
+addopts = "-m 'not eval'"
+markers = [
+    "eval: end-to-end eval-harness quality gates (needs DB + LLM; deselected by default)",
+]

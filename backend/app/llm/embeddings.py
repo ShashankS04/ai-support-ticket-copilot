@@ -13,11 +13,40 @@ asymmetric retrieval quality. It is passed through where the provider supports i
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 
 from langchain_core.embeddings import Embeddings
 
 from app.config import get_settings
+
+
+class _DimEnforcingEmbeddings(Embeddings):
+    """Force vectors to the configured Matryoshka dim, independent of provider/lib drift.
+
+    Some langchain-google-genai versions (e.g. 2.1.x) ignore the ``output_dimensionality``
+    constructor arg and return the model's native width (3072 for gemini-embedding), which the
+    ``vector(768)`` column rejects. Gemini embeddings are Matryoshka, so the leading ``dim``
+    values are themselves a valid reduced embedding: we truncate to ``dim`` and L2-normalize
+    (Google's recommended reduction). Cosine similarity is magnitude-invariant, so this is
+    consistent with the pgvector cosine relevance gate and its calibrated thresholds. When the
+    library already returns ``dim`` values, the truncation is a no-op.
+    """
+
+    def __init__(self, inner: Embeddings, dim: int) -> None:
+        self._inner = inner
+        self._dim = dim
+
+    def _fix(self, vec: list[float]) -> list[float]:
+        vec = vec[: self._dim]
+        norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / norm for x in vec]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._fix(v) for v in self._inner.embed_documents(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._fix(self._inner.embed_query(text))
 
 
 @lru_cache
@@ -28,14 +57,16 @@ def get_embeddings(task_type: str = "RETRIEVAL_DOCUMENT") -> Embeddings:
     if provider in ("google", "gemini"):
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-        return GoogleGenerativeAIEmbeddings(
+        inner = GoogleGenerativeAIEmbeddings(
             model=settings.embedding_model,
             google_api_key=settings.google_api_key,
             task_type=task_type,
-            # gemini-embedding-001 is Matryoshka: request the configured dim so it matches
-            # the pgvector column width.
+            # gemini-embedding is Matryoshka: request the configured dim so it matches the
+            # pgvector column width. Some lib versions ignore this, so _DimEnforcingEmbeddings
+            # guarantees the width regardless.
             output_dimensionality=settings.embedding_dim,
         )
+        return _DimEnforcingEmbeddings(inner, settings.embedding_dim)
 
     if provider == "anthropic":
         raise ValueError(

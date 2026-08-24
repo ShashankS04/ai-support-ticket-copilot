@@ -9,11 +9,11 @@ WORKDIR /app
 
 # Install dependencies first for better layer caching.
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install -e ".[dev]"
+RUN pip install --upgrade pip && pip install -e ".[dev,eval]"
 
 # Now copy the source. (Editable install above picks up the package via find.)
 COPY . .
-RUN pip install -e ".[dev]"
+RUN pip install -e ".[dev,eval]"
 
 EXPOSE 8000
 

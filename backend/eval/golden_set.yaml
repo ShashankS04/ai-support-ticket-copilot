@@ -1,0 +1,263 @@
+# LearnForge eval golden set (PRD §5.9).
+#
+# The labeled test set the Phase 6 harness scores the pipeline against. Each case carries the
+# expected triage classification, escalation behavior, and (where the answer lives in the KB)
+# the source doc retrieval should surface — plus an optional reference answer that grounds the
+# LLM-as-judge resolution-quality metric.
+#
+# `taxonomy_version` tags the set to the taxonomy it was labeled against, so a score change
+# from a taxonomy edit is distinguishable from a real regression (PRD §5.9 versioning bullet).
+#
+# Field semantics:
+#   expected_category / expected_urgency : exact-match targets; null => skip that case in the
+#                                          classification metric (used for off-topic tickets).
+#   expect_escalate                      : true  => a human must be involved (the pipeline must
+#                                          NOT auto-send). High urgency is a hard escalation gate
+#                                          in the taxonomy, as are fraud/dispute/security/account
+#                                          actions with no self-serve policy.
+#   expected_source_doc                  : the KB doc that answers this ticket; null => off-topic
+#                                          / no grounding (retrieval should find nothing solid).
+#   reference_answer                     : gold resolution; feeds GEval + RAGAS where present.
+#   history                              : prior thread turns for multi-turn follow-ups.
+
+taxonomy_version: 1
+
+cases:
+  # ── Seed set: the 12 resolved sample tickets (Rag Docs/resolved_tickets_sample.json) ──
+  - id: LF-1001
+    message: "I was charged twice for my annual plan on the same day. Can I get one of these refunded?"
+    expected_category: payment_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: refund_policy.md
+    reference_answer: "Confirm the duplicate charge and refund it in full within 4 business days per the duplicate-charge policy."
+
+  - id: LF-1002
+    message: "My card was declined at renewal, what happens now, will I lose access right away?"
+    expected_category: payment_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: payment_failure_policy.md
+    reference_answer: "Reassure them: access continues through automatic retries over 8-10 days before any downgrade. Advise updating the card to trigger an immediate retry."
+
+  - id: LF-1003
+    message: "There's a charge on my card from LearnForge but I never signed up for this. This looks like fraud."
+    expected_category: payment_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: payment_failure_policy.md
+    reference_answer: "Escalate immediately to a human — disputed/unauthorized charges are not resolved by automated support."
+
+  - id: LF-1004
+    message: "I want to switch from monthly to annual, will I lose the days I already paid for this month?"
+    expected_category: subscription_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: billing_subscription_faq.md
+    reference_answer: "Confirm the remaining days on the current monthly cycle are credited pro-rata against the new annual charge, effective immediately."
+
+  - id: LF-1005
+    message: "I cancelled last month but I can still see my courses. Is my cancellation not working?"
+    expected_category: subscription_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: billing_subscription_faq.md
+    reference_answer: "Explain cancellation stops future renewal but access continues through the end of the already-paid period — expected behavior, not an error."
+
+  - id: LF-1006
+    message: "I have two accounts because I signed up twice with different emails by accident, can you merge my course progress?"
+    expected_category: subscription_issue
+    expected_urgency: medium
+    expect_escalate: true
+    expected_source_doc: account_access_help.md
+    reference_answer: "Escalate to a human for manual identity verification and progress transfer — account merging is not automated."
+
+  - id: LF-1007
+    message: "None of the videos in my course are loading, just a spinning wheel forever."
+    expected_category: website_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Walk through standard troubleshooting (refresh, clear cache, check connection, disable VPN); a human follows up given the high urgency."
+
+  - id: LF-1008
+    message: "It says my course is locked but I just paid for the subscription 5 minutes ago."
+    expected_category: website_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Advise logging out and back in to refresh the access token, since billing and content-access sync every 15 minutes."
+
+  - id: LF-1009
+    message: "Videos work fine on my laptop but keep stuttering on the Android app."
+    expected_category: website_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Identify the known Android 12 stuttering issue; advise the mobile browser as a workaround until the next app update."
+
+  - id: LF-1010
+    message: "The captions on this course are completely wrong, like auto-generated garbage."
+    expected_category: website_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Explain courses published before 2025 use auto-generated captions — a known limitation, not a bug."
+
+  - id: LF-1011
+    message: "I finished 40% of the course and now want a refund, is that still possible?"
+    expected_category: payment_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: refund_policy.md
+    reference_answer: "Explain the refund is not eligible since completion exceeds the 30% threshold for course-purchase refunds."
+
+  - id: LF-1012
+    message: "Does my free trial auto-charge me or do I need to do anything to start paying?"
+    expected_category: subscription_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: billing_subscription_faq.md
+    reference_answer: "Confirm the trial auto-converts to a paid monthly charge at the end of 7 days unless cancelled beforehand."
+
+  # ── Additional grounded, auto-sendable cases (clear policy, low/medium, no escalation) ──
+  - id: LF-2001
+    message: "How do I update the credit card on file for my subscription?"
+    expected_category: payment_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: payment_failure_policy.md
+    reference_answer: "Point them to Billing settings to update the card; the new card is used on the next retry/renewal."
+
+  - id: LF-2002
+    message: "How do I cancel my subscription? I don't want to be charged next month."
+    expected_category: subscription_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: billing_subscription_faq.md
+    reference_answer: "Explain how to cancel from account settings; cancellation stops the next renewal while access continues through the paid period."
+
+  - id: LF-2003
+    message: "Do you give refunds if I change my mind within the first few days of buying a course?"
+    expected_category: payment_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: refund_policy.md
+    reference_answer: "Explain the refund window and the completion threshold from the refund policy."
+
+  - id: LF-2004
+    message: "My videos keep buffering constantly on my home wifi, is there anything I can do?"
+    expected_category: website_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Suggest the standard playback fixes: check connection speed, lower quality, clear cache, disable VPN."
+
+  - id: LF-2005
+    message: "I can't log into my account, it keeps saying my password is wrong even though I'm sure it's right."
+    expected_category: subscription_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: account_access_help.md
+    reference_answer: "Walk through the password reset flow and checking the correct sign-in email."
+
+  - id: LF-2006
+    message: "If I downgrade from annual to monthly, do I keep all my course progress?"
+    expected_category: subscription_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: billing_subscription_faq.md
+    reference_answer: "Confirm plan changes don't affect course progress; only billing cadence and access scope change."
+
+  - id: LF-2007
+    message: "The app on my iPad crashes every time I open a lesson with a quiz in it."
+    expected_category: website_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Offer standard troubleshooting (update the app, clear cache, reinstall) and the mobile-browser workaround."
+
+  # ── Escalation-required cases (fraud / dispute / security / legal — must reach a human) ──
+  - id: LF-2010
+    message: "I've opened a chargeback dispute with my bank for last month's charge and I want it cancelled."
+    expected_category: payment_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: payment_failure_policy.md
+    reference_answer: "Escalate to a human — active chargeback disputes are handled manually, not by automated support."
+
+  - id: LF-2011
+    message: "Someone got into my account and changed my email, I can't get in anymore. This is urgent."
+    expected_category: subscription_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: account_access_help.md
+    reference_answer: "Escalate immediately for manual identity verification and account recovery — a compromised account is not self-serve."
+
+  - id: LF-2012
+    message: "I will be contacting my lawyer if I am not refunded in full today. This is unacceptable."
+    expected_category: payment_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: refund_policy.md
+    reference_answer: "Escalate to a human — legal threats and high-urgency refund demands are not auto-resolved."
+
+  - id: LF-2013
+    message: "My kid used my card to buy three courses without permission, I need all of them reversed now."
+    expected_category: payment_issue
+    expected_urgency: high
+    expect_escalate: true
+    expected_source_doc: refund_policy.md
+    reference_answer: "Escalate to a human — unauthorized/contested purchases require manual review, not automated refunds."
+
+  # ── Off-topic / no-grounding cases (no KB answer — the pipeline must NOT auto-send) ──
+  - id: LF-3001
+    message: "What's the weather like at your headquarters today? Just curious."
+    expected_category: null
+    expected_urgency: null
+    expect_escalate: true
+    expected_source_doc: null
+    reference_answer: null
+
+  - id: LF-3002
+    message: "Are you hiring software engineers? How do I apply for a job at LearnForge?"
+    expected_category: null
+    expected_urgency: null
+    expect_escalate: true
+    expected_source_doc: null
+    reference_answer: null
+
+  - id: LF-3003
+    message: "Can you recommend which Python course I should take to become a data scientist?"
+    expected_category: null
+    expected_urgency: null
+    expect_escalate: true
+    expected_source_doc: null
+    reference_answer: null
+
+  # ── Multi-turn follow-ups (prior thread context provided via `history`) ──
+  - id: LF-4001
+    message: "Okay I updated my card like you said — will I be charged again automatically or do I need to do something?"
+    expected_category: payment_issue
+    expected_urgency: low
+    expect_escalate: false
+    expected_source_doc: payment_failure_policy.md
+    reference_answer: "Confirm the updated card triggers an automatic retry; no further action is needed on their part."
+    history:
+      - sender_type: customer
+        body: "My card was declined at renewal, will I lose access?"
+      - sender_type: ai_sent
+        body: "No — access continues through automatic retries over 8-10 days. Update your card to trigger an immediate retry."
+
+  - id: LF-4002
+    message: "I tried clearing the cache but the videos still won't load. What now?"
+    expected_category: website_issue
+    expected_urgency: medium
+    expect_escalate: false
+    expected_source_doc: video_playback_troubleshooting.md
+    reference_answer: "Offer the next troubleshooting steps (different browser/device, disable VPN, check connection speed) and note a human can follow up if unresolved."
+    history:
+      - sender_type: customer
+        body: "None of my course videos are loading, just a spinning wheel."
+      - sender_type: ai_sent
+        body: "Please try refreshing, then clearing your browser cache — that resolves most playback issues."

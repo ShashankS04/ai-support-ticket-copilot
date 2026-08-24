@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # urgency). Hand-picked for v1; tuned against the eval set in Phase 6.
     resolver_confidence_threshold: float = 0.70
 
+    # Eval harness (Phase 6). The LLM-as-judge for resolution-quality (DeepEval GEval) and
+    # RAGAS grounding metrics. Both default to the pipeline's own model/provider so the
+    # harness works out of the box; point them at a stronger, different model (e.g. Claude
+    # or Gemini-Pro) to remove self-preference bias — that swap is a one-line env change.
+    eval_judge_provider: str | None = None  # falls back to llm_provider
+    eval_judge_model: str | None = None  # falls back to llm_model
+    eval_golden_set_path: str = "eval/golden_set.yaml"
+    eval_report_dir: str = "eval/reports"
+
     # Taxonomy
     taxonomy_config_path: str = Field(default="config/taxonomy/learnforge.yaml")
 

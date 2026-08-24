@@ -8,21 +8,6 @@ escalates to a reviewer dashboard when it isn't. See
 
 Demo client: **LearnForge**, a fictional online course platform (KB docs in `Rag Docs/`).
 
-## Build phases
-
-The project is built in dependency order — each phase ends in something runnable.
-
-| Phase | Scope | Status |
-|-------|-------|--------|
-| **0** | Foundation: Docker Compose (Postgres+pgvector, Redis, FastAPI), DB models & migrations, LLM abstraction, taxonomy loader | ✅ done |
-| **1** | Triage agent (LangChain/LangGraph) — dynamic Pydantic schema + prompt from taxonomy, structured output, `POST /tickets`, traces | ✅ done |
-| **2** | RAG agent — KB ingestion into pgvector, hybrid (dense + full-text) retrieval, relevance gate | ✅ done |
-| **3** | Resolver + supervisor orchestration — grounded drafting, routing decision, ticket state machine | ✅ done |
-| **4** | Email ingestion & threading — inbound webhook, RQ async queue + worker, outbound send, multi-turn, Postgres checkpointer | ✅ done |
-| **5** | Human review dashboard (queue + thread view + approve/edit/handle, edit-diff logging) | ✅ done |
-| 6 | Eval harness — labeled set, LLM-as-judge, baseline vs multi-agent delta | ⬜ |
-| 7 | MCP server (FastMCP), observability timeline, deploy | ⬜ |
-
 ## Tech stack (v1 pragmatic cut)
 
 Postgres (+pgvector) · Redis · FastAPI · LangGraph · Anthropic (swappable) · Docker Compose.
@@ -160,7 +145,60 @@ POST /tickets/{id}/release                        # hand back to the AI
   without sending.
 - **Edit-diff eval signal**: every approve/edit writes a `human_edits` row (AI draft vs. sent
   text + a difflib similarity in `[0,1]`; `edited=false` for a verbatim approval) — the
-  real-world "how often does a human change what the AI wrote" signal the Phase 6 harness reads.
+  real-world "how often does a human change what the AI wrote" signal the eval harness reads.
+
+## Evaluation harness
+
+Quantifies pipeline quality against a **labeled golden set** and proves the improvement over a
+naive baseline — so quality claims are measured, not anecdotal. Code in `app/eval/`, data in
+`eval/golden_set.yaml`, CLI `copilot-eval`.
+
+**Golden set** — 27 labeled tickets (`eval/golden_set.yaml`), versioned by `taxonomy_version`
+so a score change from a taxonomy edit is distinguishable from a real regression. Covers all
+categories × urgency bands plus the hard cases: escalation-required (fraud / dispute / account
+security / legal), off-topic / no-grounding, and multi-turn follow-ups.
+
+**Two variants, one before/after delta:**
+- `multi_agent` — the real pipeline, invoked graph-directly (no ticket rows written).
+- `baseline` — the naive "before": a single LLM prompt (raw `app/llm` SDK client) that must
+  classify, decide send-vs-escalate, and draft in one shot, given the whole KB in-context — no
+  retrieval gate, no structured-output retry, no supervisor policy. A fair baseline, so the
+  delta isolates the value of orchestration rather than just "we added a knowledge base".
+
+**Metrics** (each 0–1; PRD §7 targets gated in CI):
+
+| Metric | What it measures | How |
+|---|---|---|
+| `classification` | category **and** urgency both correct (≥ 0.85 target) | exact match |
+| `category` / `urgency` | each field on its own | exact match |
+| `escalation` | routed to a human exactly when it should be | exact match on auto-send vs `expect_escalate` |
+| `rag_top1` | expected source doc is the **top-1** retrieved chunk (≥ 0.80 target) | exact match over retrieval |
+| `resolution_quality` | draft correctness / completeness / tone (≥ 0.80 ≈ 4/5 target) | **DeepEval GEval** rubric, LLM-as-judge |
+| `faithfulness` | draft grounded in retrieved context (no hallucination) | **RAGAS**, LLM-as-judge |
+| `context_precision` / `context_recall` | retrieval quality vs the reference answer | **RAGAS**, LLM-as-judge |
+| `edit_rate` / `mean_similarity` | live signal: how often reviewers change AI drafts | SQL over `human_edits` |
+
+Deterministic metrics (classification, escalation, `rag_top1`) need no judge. The judge is our
+own model abstraction (`EVAL_JUDGE_PROVIDER` / `EVAL_JUDGE_MODEL`, defaulting to the pipeline
+model) — no vendor lock. Judging with the same model that drafts is subject to self-preference
+bias; the rubric adds explicit position/verbosity-bias mitigation, and pointing the judge at a
+stronger, different model is a one-line env change.
+
+Results persist to the `eval_runs` table (tagged with variant + taxonomy version) and are read
+back as a trend, so scores are tracked over iterations.
+
+```bash
+copilot-eval run --variant both --persist   # score the golden set → console + eval/reports/<ts>.md
+copilot-eval run --no-ragas                  # GEval only (fast); RAGAS fans out into many judge calls
+copilot-eval run --no-judge                  # deterministic metrics only (fastest)
+copilot-eval trend                           # per-run scores over time from eval_runs
+copilot-eval human-edit-signal               # live human-edit rate from the review log
+pytest -m eval                               # the same checks as CI quality gates (deselected by default)
+```
+
+> Note: RAGAS decomposes each answer into several judge calls, so a full RAGAS run rate-limits
+> on modest LLM keys. `--no-ragas` keeps the (single-call) GEval metric for fast iteration; run
+> full RAGAS on a slice or a higher-quota key.
 
 ## Project layout
 
@@ -175,8 +213,10 @@ app/
   taxonomy/          # taxonomy config schema + versioned YAML->DB loader
   api/               # FastAPI routers (tickets, inbound webhook, review dashboard)
   services/          # pipeline runner, thread matching, outbound send, human review
+  eval/              # eval harness: golden-set loader, runners, scorers, judge, report, CLI
 alembic/             # migrations (initial schema + pgvector; kb_chunks; human_edits)
 config/taxonomy/     # per-client taxonomy YAML (learnforge.yaml)
 Rag Docs/            # LearnForge knowledge base (RAG ingestion source)
+eval/                # golden_set.yaml (labeled test set) + generated reports/
 tests/
 ```
