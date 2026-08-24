@@ -64,9 +64,26 @@ class Settings(BaseSettings):
     # Domain used to mint per-ticket reply-to aliases (ticket+<id>@<domain>).
     support_domain: str = "support.learnforge.example"
     # Outbound sender (Phase 4). Provider swappable behind app/email; "log" records the
-    # message + a generated Message-ID locally (no real deliverability needed).
+    # message + a generated Message-ID locally (no real deliverability needed). Set to
+    # "mailgun" for real delivery (works with a free Mailgun sandbox domain — no domain
+    # purchase needed; set support_domain to the sandbox domain so reply-to threading works).
     email_provider: str = "log"
     email_from: str = "LearnForge Support <support@learnforge.example>"
+
+    # Mailgun (real inbound/outbound testing). base_url is US by default; use
+    # "https://api.eu.mailgun.net" for an EU account.
+    mailgun_api_key: str | None = None
+    mailgun_domain: str | None = None
+    mailgun_base_url: str = "https://api.mailgun.net"
+
+    # SMTP outbound (e.g. Gmail) — use with EMAIL_PROVIDER=smtp. smtp_password is a Gmail
+    # App Password (needs 2FA). outbound_reply_to overrides the reply-to so customer replies
+    # route back to your labeled support inbox (the Gmail loop).
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    outbound_reply_to: str | None = None
 
     # Queue (Phase 4). RQ job queue on Redis; the worker consumes this queue name.
     queue_name: str = "copilot"

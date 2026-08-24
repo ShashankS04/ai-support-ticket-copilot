@@ -7,6 +7,7 @@ dependencies = [
     # API layer
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
+    "python-multipart>=0.0.12",  # parse provider inbound-email webhooks (multipart/form-data)
     # Data / config validation
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
