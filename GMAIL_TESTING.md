@@ -70,6 +70,7 @@ function postMessage_(msg) {
   const res = UrlFetchApp.fetch(WEBHOOK_URL, {
     method: 'post',
     contentType: 'application/json',
+    headers: { 'ngrok-skip-browser-warning': 'true' }, // bypass ngrok's browser-warning page
     payload: JSON.stringify(payload),
     muteHttpExceptions: true,
   });
