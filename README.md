@@ -105,20 +105,3 @@ npm run dev                   # Vite dev server on http://localhost:5173
 
 The dev server proxies `/api/*` to `http://localhost:8000`, so there's no CORS to configure —
 just have the backend up. Then open <http://localhost:5173>.
-
----
-
-## Build status
-
-Phases are built in dependency order; each ends in something runnable.
-
-| Phase | Scope | Status |
-|-------|-------|--------|
-| 0 | Foundation: Docker Compose, DB models & migrations, LLM abstraction, taxonomy loader | ✅ |
-| 1 | Triage agent — taxonomy-driven schema + prompt, structured output, traces | ✅ |
-| 2 | RAG agent — KB ingestion into pgvector, hybrid retrieval, relevance gate | ✅ |
-| 3 | Resolver + supervisor — grounded drafting, routing decision, ticket state machine | ✅ |
-| 4 | Email ingestion & threading — inbound webhook, RQ queue + worker, outbound send, multi-turn | ✅ |
-| 5 | Human review dashboard — queue + thread view + approve/edit/handle, edit-diff logging | ✅ |
-| 6 | Eval harness — labeled set, LLM-as-judge, baseline vs multi-agent delta | ⬜ |
-| 7 | MCP server, observability timeline, deploy | ⬜ |
