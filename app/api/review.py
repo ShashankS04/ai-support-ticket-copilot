@@ -103,14 +103,28 @@ class EditSummary(BaseModel):
     created_at: datetime
 
 
+class TicketEvent(BaseModel):
+    action: str | None = None
+    note: str | None = None
+    created_at: datetime
+
+
 class ThreadView(BaseModel):
     ticket: ThreadTicket
     messages: list[ThreadMessage]
     edits: list[EditSummary]
+    events: list[TicketEvent] = Field(default_factory=list)
 
 
 class EditRequest(BaseModel):
     reply: str = Field(min_length=1, description="The reviewer's final edited reply text.")
+
+
+class ReplyRequest(BaseModel):
+    reply: str = Field(min_length=1, description="A free-form reply written by the reviewer.")
+    resolve: bool = Field(
+        default=False, description="Resolve the ticket after sending (else leave it open)."
+    )
 
 
 class ActionResponse(BaseModel):
@@ -182,6 +196,30 @@ def edit(
     """Edit & send: dispatch the reviewer's text, log the AI-vs-human diff, resolve."""
     try:
         outcome = review_service.edit_and_send(session, ticket_id, payload.reply)
+    except ReviewError as exc:
+        _raise_http(exc)
+    return ActionResponse(**outcome.__dict__)
+
+
+@router.post("/{ticket_id}/reply", response_model=ActionResponse)
+def reply(
+    ticket_id: int, payload: ReplyRequest, session: Session = Depends(get_session)
+) -> ActionResponse:
+    """Send a free-form reply written by the reviewer (no AI draft needed); optionally resolve."""
+    try:
+        outcome = review_service.send_manual_reply(
+            session, ticket_id, payload.reply, resolve=payload.resolve
+        )
+    except ReviewError as exc:
+        _raise_http(exc)
+    return ActionResponse(**outcome.__dict__)
+
+
+@router.post("/{ticket_id}/resolve", response_model=ActionResponse)
+def resolve(ticket_id: int, session: Session = Depends(get_session)) -> ActionResponse:
+    """Mark a ticket resolved without sending a reply."""
+    try:
+        outcome = review_service.resolve_ticket(session, ticket_id)
     except ReviewError as exc:
         _raise_http(exc)
     return ActionResponse(**outcome.__dict__)

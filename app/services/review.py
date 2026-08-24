@@ -38,11 +38,18 @@ log = get_logger(__name__)
 APPROVE = "approve"
 EDIT_AND_SEND = "edit_and_send"
 
+# Reviewer lifecycle events, recorded on agent_traces (agent_name="reviewer") so the thread
+# view can show a durable audit line for actions that don't otherwise leave a message —
+# release, resolve, take-over. Rendered as system notes in the timeline.
+REVIEWER = "reviewer"
+
 # User-facing status aliases accepted by the queue filter (PRD 5.6 uses "needs_review").
 STATUS_ALIASES = {"needs_review": TicketStatus.pending_agent_review.value}
 
-# The AI-authored sender types shown with agent metadata in the thread view.
-_AI_SENDERS = {SenderType.ai_draft, SenderType.ai_sent, SenderType.human_edited}
+# Genuinely AI-authored messages carry the reasoning panel in the thread view. A
+# `human_edited` message is written by a person (an edited draft or a from-scratch reply),
+# so it shows no AI reasoning — the AI's own draft still sits above it with its own panel.
+_AI_AUTHORED = {SenderType.ai_draft, SenderType.ai_sent}
 
 
 class ReviewError(Exception):
@@ -169,7 +176,6 @@ def build_thread_view(session: Session, ticket_id: int) -> dict:
     messages = sorted(ticket.messages, key=lambda m: (m.created_at, m.id))
     thread: list[dict] = []
     last_customer_id: int | None = None
-    last_ai_draft_id: int | None = None
     for msg in messages:
         entry = {
             "id": msg.id,
@@ -178,21 +184,29 @@ def build_thread_view(session: Session, ticket_id: int) -> dict:
             "created_at": msg.created_at,
             "ai_meta": None,
         }
-        if msg.sender_type in _AI_SENDERS:
-            # Resolver/supervisor traces live on the AI draft; a human_edited message
-            # inherits them from the draft it superseded in the same turn.
-            hop_msg_id = msg.id if msg.sender_type != SenderType.human_edited else last_ai_draft_id
-            entry["ai_meta"] = _ai_meta(trace_index, last_customer_id, hop_msg_id)
+        # Only genuine AI output gets the reasoning panel (triage/rag from that turn's
+        # customer message; resolver/supervisor from the AI message itself).
+        if msg.sender_type in _AI_AUTHORED:
+            entry["ai_meta"] = _ai_meta(trace_index, last_customer_id, msg.id)
         thread.append(entry)
 
         if msg.sender_type == SenderType.customer:
             last_customer_id = msg.id
-        elif msg.sender_type == SenderType.ai_draft:
-            last_ai_draft_id = msg.id
 
     edits = session.execute(
         select(HumanEdit).where(HumanEdit.ticket_id == ticket_id).order_by(HumanEdit.created_at)
     ).scalars().all()
+
+    # Reviewer lifecycle events (release / resolve / take-over) for the audit timeline.
+    events = [
+        {
+            "action": (tr.output or {}).get("action"),
+            "note": (tr.output or {}).get("note"),
+            "created_at": tr.created_at,
+        }
+        for tr in sorted(traces, key=lambda t: (t.created_at, t.id))
+        if tr.agent_name == REVIEWER
+    ]
 
     return {
         "ticket": {
@@ -208,6 +222,7 @@ def build_thread_view(session: Session, ticket_id: int) -> dict:
         },
         "messages": thread,
         "edits": [_edit_summary(e) for e in edits],
+        "events": events,
     }
 
 
@@ -303,6 +318,18 @@ def _require_ticket(session: Session, ticket_id: int) -> Ticket:
     return ticket
 
 
+def _log_event(session: Session, ticket_id: int, action: str, note: str) -> None:
+    """Record a reviewer lifecycle event for the thread's audit timeline."""
+    session.add(
+        AgentTrace(
+            ticket_id=ticket_id,
+            agent_name=REVIEWER,
+            message_id=None,
+            output={"action": action, "note": note},
+        )
+    )
+
+
 def approve_and_send(session: Session, ticket_id: int) -> ReviewOutcome:
     """Approve the pending AI draft verbatim: send it, resolve the ticket, log the signal."""
     ticket = _require_ticket(session, ticket_id)
@@ -328,6 +355,7 @@ def approve_and_send(session: Session, ticket_id: int) -> ReviewOutcome:
             similarity=1.0,
         )
     )
+    _log_event(session, ticket.id, "resolved", "Approved the AI draft")
     session.commit()
     log.info("review.approved", ticket_id=ticket.id, message_id=draft.id)
     return ReviewOutcome(
@@ -379,6 +407,7 @@ def edit_and_send(session: Session, ticket_id: int, final_text: str) -> ReviewOu
             similarity=similarity,
         )
     )
+    _log_event(session, ticket.id, "resolved", "Edited the AI draft and sent")
     session.commit()
     log.info(
         "review.edited",
@@ -401,6 +430,7 @@ def handle_manually(session: Session, ticket_id: int) -> ReviewOutcome:
     """Full escalation: a reviewer takes over; the AI stops drafting until released."""
     ticket = _require_ticket(session, ticket_id)
     ticket.status = TicketStatus.human_handling
+    _log_event(session, ticket.id, "handled_manually", "Taken over for manual handling")
     session.commit()
     log.info("review.handle_manually", ticket_id=ticket.id)
     return ReviewOutcome(ticket_id=ticket.id, status=ticket.status.value, action="handle_manually")
@@ -418,6 +448,56 @@ def release_to_ai(session: Session, ticket_id: int) -> ReviewOutcome:
     ticket.status = (
         TicketStatus.pending_agent_review if has_pending else TicketStatus.open
     )
+    _log_event(session, ticket.id, "released_to_ai", "Released back to the AI")
     session.commit()
     log.info("review.released", ticket_id=ticket.id, status=ticket.status.value)
     return ReviewOutcome(ticket_id=ticket.id, status=ticket.status.value, action="release")
+
+
+def send_manual_reply(
+    session: Session, ticket_id: int, reply_text: str, *, resolve: bool
+) -> ReviewOutcome:
+    """Send a free-form human reply (no AI draft required); optionally resolve the ticket.
+
+    Used when a reviewer writes from scratch — a ticket with no draft (`no_grounding`) or one
+    they've taken over (`human_handling`). The reply is stored as a `human_edited` message and
+    dispatched through the shared outbound sender. It is deliberately NOT logged in
+    `human_edits`: that table measures how far humans edit AI drafts, and a from-scratch reply
+    has no draft to compare against — logging it would distort the human-edit rate.
+    """
+    reply_text = reply_text.strip()
+    if not reply_text:
+        raise InvalidTicketState("reply text must not be empty")
+
+    ticket = _require_ticket(session, ticket_id)
+    if ticket.status == TicketStatus.resolved:
+        raise InvalidTicketState("cannot reply on an already-resolved ticket")
+
+    sent_message_id = send_ticket_reply(session, ticket, reply_text)
+    sent = Message(
+        ticket_id=ticket.id,
+        sender_type=SenderType.human_edited,
+        body=reply_text,
+        email_meta={"message_id": sent_message_id},
+    )
+    session.add(sent)
+    session.flush()
+    if resolve:
+        ticket.status = TicketStatus.resolved
+        _log_event(session, ticket.id, "resolved", "Replied and resolved")
+
+    session.commit()
+    log.info("review.manual_reply", ticket_id=ticket.id, message_id=sent.id, resolved=resolve)
+    return ReviewOutcome(
+        ticket_id=ticket.id, status=ticket.status.value, action="reply", sent_message_id=sent.id
+    )
+
+
+def resolve_ticket(session: Session, ticket_id: int) -> ReviewOutcome:
+    """Mark a ticket resolved without sending a reply (e.g. handled out-of-band)."""
+    ticket = _require_ticket(session, ticket_id)
+    ticket.status = TicketStatus.resolved
+    _log_event(session, ticket.id, "resolved", "Resolved without a reply")
+    session.commit()
+    log.info("review.resolved", ticket_id=ticket.id)
+    return ReviewOutcome(ticket_id=ticket.id, status=ticket.status.value, action="resolve")

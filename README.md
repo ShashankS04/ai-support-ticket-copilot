@@ -136,6 +136,8 @@ GET  /tickets?status=needs_review&sort=urgency   # the review queue
 GET  /tickets/{id}                               # full thread + per-message agent metadata
 POST /tickets/{id}/approve                       # send the draft verbatim  → resolved
 POST /tickets/{id}/edit    {"reply": "..."}      # send edited text         → resolved
+POST /tickets/{id}/reply   {"reply","resolve"}   # free-form reply, no draft needed
+POST /tickets/{id}/resolve                       # close without sending
 POST /tickets/{id}/handle                        # full escalation          → human_handling
 POST /tickets/{id}/release                        # hand back to the AI
 ```
@@ -151,6 +153,11 @@ POST /tickets/{id}/release                        # hand back to the AI
   `EmailSender` and thread against the latest customer message.
 - **Handle manually** sets `human_handling`; the pipeline then *skips drafting* on that ticket
   (a customer reply is still stored) until **release** hands it back.
+- **Reply** lets a reviewer send a free-form message with no AI draft to act on — a ticket the
+  RAG gate couldn't ground (`no_grounding`) or one they've taken over. It's stored as a
+  `human_edited` message and, unlike edit-of-a-draft, is *not* logged in `human_edits` (there's
+  no draft to diff against, so it would distort the edit rate). **Resolve** closes a ticket
+  without sending.
 - **Edit-diff eval signal**: every approve/edit writes a `human_edits` row (AI draft vs. sent
   text + a difflib similarity in `[0,1]`; `edited=false` for a verbatim approval) — the
   real-world "how often does a human change what the AI wrote" signal the Phase 6 harness reads.
