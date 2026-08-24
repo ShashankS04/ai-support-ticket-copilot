@@ -36,3 +36,7 @@ chroma/
 
 # Local agent guidance (kept out of version control)
 CLAUDE.md
+
+# Verification / test artifacts
+.playwright-mcp/
+toast-error.png
